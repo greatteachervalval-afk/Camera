@@ -37,25 +37,26 @@ var frameEl = document.getElementById("frame");
 var hitEl = document.getElementById("hit"), hitTimer = null;
 var canvas = document.createElement("canvas");
 var ctx = canvas.getContext("2d", { willReadFrequently: true });
-var lastCode = "", lastTime = 0, busy = false, queue = [], done = 0;
+var lastCode = "", lastTime = 0, busy = false, queue = [], done = 0, sending = 0;
 var mode = "center", readSet = {};
 var audioCtx = null;
 function beep(){ try{ if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); var o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.frequency.value=1200; g.gain.value=0.15; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+0.12); }catch(e){} }
 function endpoint(){ return ENDPOINT || location.href.split("?")[0]; }
 function send(code){ queue.push(code); pump(); }
-function updateCount(){ countEl.textContent = "入った数：" + done + (queue.length ? "　待ち：" + queue.length : ""); }
+function updateCount(){ countEl.textContent = "入った数：" + done + "　まっている数：" + (queue.length + sending); }
 function pump(){
   if(busy || queue.length===0){ updateCount(); return; }
-  busy = true; updateCount();
-  var code = queue.shift();
+  busy = true;
+  var batch = queue.splice(0, 5);
+  sending = batch.length; updateCount();
   var cbName = "cb" + Date.now() + Math.floor(Math.random()*100000);
   var sc = document.createElement("script");
   var finished = false;
   function cleanup(){ if(finished) return; finished = true; clearTimeout(timer); try{ delete window[cbName]; }catch(e){ window[cbName]=undefined; } if(sc.parentNode) sc.parentNode.removeChild(sc); }
-  var timer = setTimeout(function(){ cleanup(); statusEl.textContent = "通信が遅れています：" + code + "（もう一度かざしても大丈夫です）"; busy=false; pump(); }, 9000);
-  window[cbName] = function(res){ cleanup(); if(res && res.ok){ display.textContent = res.display || code; display.style.background = "#1b5e20"; beep(); done++; readSet[code] = 1; frameEl.style.borderColor = "#69f0ae"; setTimeout(function(){ frameEl.style.borderColor = "#ffd54f"; }, 500); } else { display.textContent = (res && res.msg) || "入りませんでした"; display.style.background = "#b71c1c"; } busy=false; updateCount(); pump(); };
-  sc.onerror = function(){ cleanup(); statusEl.textContent = "通信エラー：" + code; busy=false; pump(); };
-  sc.src = endpoint() + "?code=" + encodeURIComponent(code) + "&callback=" + cbName;
+  var timer = setTimeout(function(){ cleanup(); queue = batch.concat(queue); sending = 0; busy = false; statusEl.textContent = "通信が遅れています。送り直しています…"; pump(); }, 20000);
+  window[cbName] = function(res){ cleanup(); var list = (res && res.results) || []; var anyOk = false; for(var i=0;i<list.length;i++){ var r = list[i]; if(r && r.ok){ anyOk = true; done++; if(r.code) readSet[r.code] = 1; display.textContent = r.display || r.code; display.style.background = "#1b5e20"; } else if(r){ display.textContent = r.msg || "入りませんでした"; display.style.background = "#b71c1c"; } } if(anyOk){ beep(); frameEl.style.borderColor = "#69f0ae"; setTimeout(function(){ frameEl.style.borderColor = "#ffd54f"; }, 500); } sending = 0; busy = false; updateCount(); pump(); };
+  sc.onerror = function(){ cleanup(); queue = batch.concat(queue); sending = 0; busy = false; statusEl.textContent = "通信エラーです。送り直しています…"; pump(); };
+  sc.src = endpoint() + "?codes=" + encodeURIComponent(batch.join(",")) + "&callback=" + cbName;
   document.body.appendChild(sc);
 }
 function tick(){
