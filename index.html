@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="カメラ">
+<title>カメラスキャン</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#111;color:#fff;text-align:center}
+#wrap{position:relative;width:100%}
+video{width:100%;display:block}
+#frame{position:absolute;left:25%;top:18%;width:50%;height:48%;border:4px solid #ffd54f;border-radius:12px;box-sizing:border-box;pointer-events:none}
+#hit{position:absolute;display:none;border:4px solid #69f0ae;background:rgba(105,240,174,0.25);box-sizing:border-box;pointer-events:none}
+#display{min-height:64px;font-size:30px;font-weight:bold;padding:12px 6px;background:#1b5e20}
+#status{font-size:16px;padding:8px;color:#ffecb3;min-height:24px}
+#start{font-size:22px;padding:14px 30px;margin:16px;border-radius:10px;border:none;background:#2e7d32;color:#fff}
+#count{font-size:14px;color:#bbb;padding-bottom:12px}
+</style>
+</head>
+<body>
+<button id="start">カメラを始める</button>
+<div id="wrap" style="display:none"><video id="video" playsinline muted></video><div id="frame"></div><div id="hit"></div></div>
+<div id="display">シールを黄色い枠に入れてください</div>
+<div id="status"></div>
+<div id="count"></div>
+<button id="mode" style="font-size:16px;padding:10px 18px;margin:4px;border-radius:10px;border:none;background:#37474f;color:#fff">今は：真ん中の枠だけ</button>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+var ENDPOINT = "https://script.google.com/macros/s/AKfycbwEfBQK1xlq_qEOHcB7HkBNek8ymoIH31wS-C28SPuMeSsFImpNyYaiWQmRLyab1Uyq/exec";
+var video = document.getElementById("video");
+var display = document.getElementById("display");
+var statusEl = document.getElementById("status");
+var countEl = document.getElementById("count");
+var frameEl = document.getElementById("frame");
+var hitEl = document.getElementById("hit"), hitTimer = null;
+var canvas = document.createElement("canvas");
+var ctx = canvas.getContext("2d", { willReadFrequently: true });
+var lastCode = "", lastTime = 0, busy = false, queue = [], done = 0;
+var mode = "center", readSet = {};
+var audioCtx = null;
+function beep(){ try{ if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); var o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.frequency.value=1200; g.gain.value=0.15; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+0.12); }catch(e){} }
+function endpoint(){ return ENDPOINT || location.href.split("?")[0]; }
+function send(code){ queue.push(code); pump(); }
+function updateCount(){ countEl.textContent = "入った数：" + done + (queue.length ? "　待ち：" + queue.length : ""); }
+function pump(){
+  if(busy || queue.length===0){ updateCount(); return; }
+  busy = true; updateCount();
+  var code = queue.shift();
+  var cbName = "cb" + Date.now() + Math.floor(Math.random()*100000);
+  var sc = document.createElement("script");
+  var finished = false;
+  function cleanup(){ if(finished) return; finished = true; clearTimeout(timer); try{ delete window[cbName]; }catch(e){ window[cbName]=undefined; } if(sc.parentNode) sc.parentNode.removeChild(sc); }
+  var timer = setTimeout(function(){ cleanup(); statusEl.textContent = "通信が遅れています：" + code + "（もう一度かざしても大丈夫です）"; busy=false; pump(); }, 9000);
+  window[cbName] = function(res){ cleanup(); if(res && res.ok){ display.textContent = res.display || code; display.style.background = "#1b5e20"; beep(); done++; readSet[code] = 1; frameEl.style.borderColor = "#69f0ae"; setTimeout(function(){ frameEl.style.borderColor = "#ffd54f"; }, 500); } else { display.textContent = (res && res.msg) || "入りませんでした"; display.style.background = "#b71c1c"; } busy=false; updateCount(); pump(); };
+  sc.onerror = function(){ cleanup(); statusEl.textContent = "通信エラー：" + code; busy=false; pump(); };
+  sc.src = endpoint() + "?code=" + encodeURIComponent(code) + "&callback=" + cbName;
+  document.body.appendChild(sc);
+}
+function tick(){
+  if(video.readyState === video.HAVE_ENOUGH_DATA){
+    var w = video.videoWidth, h = video.videoHeight;
+    if(w){
+      var cw = 640, ch = Math.floor(h * 640 / w);
+      canvas.width = cw; canvas.height = ch;
+      ctx.drawImage(video, 0, 0, cw, ch);
+      var img = ctx.getImageData(0, 0, cw, ch);
+      var res = jsQR(img.data, cw, ch);
+      if(res && res.data){
+        var cx = (res.location.topLeftCorner.x + res.location.bottomRightCorner.x) / 2 / cw;
+        var cy = (res.location.topLeftCorner.y + res.location.bottomRightCorner.y) / 2 / ch;
+        if(!readSet[res.data] && (mode === "all" || (cx > 0.22 && cx < 0.78 && cy > 0.13 && cy < 0.78))){
+          var now = Date.now();
+          if(!(res.data === lastCode && now - lastTime < 2500)){
+            lastCode = res.data; lastTime = now;
+            var xs = [res.location.topLeftCorner.x, res.location.topRightCorner.x, res.location.bottomRightCorner.x, res.location.bottomLeftCorner.x];
+            var ys = [res.location.topLeftCorner.y, res.location.topRightCorner.y, res.location.bottomRightCorner.y, res.location.bottomLeftCorner.y];
+            var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs);
+            var yMin = Math.min.apply(null, ys), yMax = Math.max.apply(null, ys);
+            hitEl.style.left = (xMin / cw * 100) + "%";
+            hitEl.style.top = (yMin / ch * 100) + "%";
+            hitEl.style.width = ((xMax - xMin) / cw * 100) + "%";
+            hitEl.style.height = ((yMax - yMin) / ch * 100) + "%";
+            hitEl.style.display = "block";
+            if (hitTimer) clearTimeout(hitTimer);
+            hitTimer = setTimeout(function(){ hitEl.style.display = "none"; }, 700);
+            send(res.data);
+          }
+        }
+      }
+    }
+  }
+  setTimeout(function(){ requestAnimationFrame(tick); }, 180);
+}
+document.getElementById("start").addEventListener("click", function(){
+  this.style.display = "none";
+  document.getElementById("wrap").style.display = "block";
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }).then(function(stream){ video.srcObject = stream; video.play(); requestAnimationFrame(tick); }).catch(function(err){ statusEl.textContent = "カメラを開けませんでした：" + err.message; });
+});
+document.getElementById("mode").addEventListener("click", function(){
+  if(mode === "center"){ mode = "all"; this.textContent = "今は：画面全体"; } else { mode = "center"; this.textContent = "今は：真ん中の枠だけ"; }
+});
+</script>
+</body>
+</html>
