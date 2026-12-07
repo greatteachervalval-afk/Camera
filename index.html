@@ -38,7 +38,7 @@ var hitEl = document.getElementById("hit"), hitTimer = null;
 var canvas = document.createElement("canvas");
 var ctx = canvas.getContext("2d", { willReadFrequently: true });
 var lastCode = "", lastTime = 0, busy = false, queue = [], done = 0, sending = 0, showQ = [], showing = false;
-var mode = "center", readSet = {}, seenSet = {};
+var mode = "center", readSet = {}, seenSet = {}, yCode = "", yTime = 0;
 var audioCtx = null;
 function beep(){ try{ if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); var o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.frequency.value=1200; g.gain.value=0.15; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+0.12); }catch(e){} }
 function endpoint(){ return ENDPOINT || location.href.split("?")[0]; }
@@ -80,7 +80,28 @@ function tick(){
       if(res && res.data){
         var cx = (res.location.topLeftCorner.x + res.location.bottomRightCorner.x) / 2 / cw;
         var cy = (res.location.topLeftCorner.y + res.location.bottomRightCorner.y) / 2 / ch;
-        if(!seenSet[res.data] && (mode === "all" || (cx > 0.22 && cx < 0.78 && cy > 0.13 && cy < 0.78))){
+        var inArea = (mode === "all" || (cx > 0.22 && cx < 0.78 && cy > 0.13 && cy < 0.78));
+        if(inArea && readSet[res.data]){
+          var nowY = Date.now();
+          if(res.data !== yCode || nowY - yTime > 1500){
+            yCode = res.data; yTime = nowY;
+            var xsY = [res.location.topLeftCorner.x, res.location.topRightCorner.x, res.location.bottomRightCorner.x, res.location.bottomLeftCorner.x];
+            var ysY = [res.location.topLeftCorner.y, res.location.topRightCorner.y, res.location.bottomRightCorner.y, res.location.bottomLeftCorner.y];
+            var xMinY = Math.min.apply(null, xsY), xMaxY = Math.max.apply(null, xsY);
+            var yMinY = Math.min.apply(null, ysY), yMaxY = Math.max.apply(null, ysY);
+            hitEl.style.left = (xMinY / cw * 100) + "%";
+            hitEl.style.top = (yMinY / ch * 100) + "%";
+            hitEl.style.width = ((xMaxY - xMinY) / cw * 100) + "%";
+            hitEl.style.height = ((yMaxY - yMinY) / ch * 100) + "%";
+            hitEl.style.borderColor = "#ffd54f";
+            hitEl.style.background = "rgba(255,213,79,0.30)";
+            hitEl.style.display = "block";
+            if (hitTimer) clearTimeout(hitTimer);
+            hitTimer = setTimeout(function(){ hitEl.style.display = "none"; }, 900);
+            statusEl.textContent = "スキャン済みです";
+          }
+        }
+        if(!seenSet[res.data] && inArea){
           var now = Date.now();
           if(!(res.data === lastCode && now - lastTime < 2500)){
             seenSet[res.data] = 1;
@@ -93,6 +114,8 @@ function tick(){
             hitEl.style.top = (yMin / ch * 100) + "%";
             hitEl.style.width = ((xMax - xMin) / cw * 100) + "%";
             hitEl.style.height = ((yMax - yMin) / ch * 100) + "%";
+            hitEl.style.borderColor = "#69f0ae";
+            hitEl.style.background = "rgba(105,240,174,0.25)";
             hitEl.style.display = "block";
             if (hitTimer) clearTimeout(hitTimer);
             hitTimer = setTimeout(function(){ hitEl.style.display = "none"; }, 700);
